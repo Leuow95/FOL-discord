@@ -259,3 +259,66 @@ jobs:
             SHA256SUMS.txt
             interface/src-tauri/target/release/bundle/nsis/*-setup.exe
           generate_release_notes: true
+
+  # O porte para Linux é um job à parte, e não um passo do job acima: o
+  # Windows continua do jeito que estava, e um não espera o outro para
+  # compilar e testar.
+  #
+  # O runner é o 22.04, e não o mais novo, de propósito: o binário liga na
+  # glibc de onde foi compilado. Compilado no 24.04 ele pede a 2.39 e não abre
+  # no Ubuntu 22.04 nem no Debian 12; no 22.04 pede a 2.35 e abre nos dois.
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Testes do serviço
+        run: cargo test --release --locked
+
+      - name: Compilar
+        run: |
+          cargo build --release --locked
+          cp target/release/fol-discord fol-discord-linux-x86_64
+
+      - name: Publicar binário
+        uses: actions/upload-artifact@v4
+        with:
+          name: fol-discord-linux-x86_64
+          path: fol-discord-linux-x86_64
+
+  # A release do Linux sai depois da do Windows, e não ao mesmo tempo: as duas
+  # publicam na mesma release da tag, e duas criações simultâneas disputariam
+  # quem cria. Esperar o `build` também impede uma tag de publicar só metade.
+  #
+  # As somas vão num arquivo próprio: o job do Windows já publica um
+  # SHA256SUMS.txt, e subir outro com o mesmo nome o substituiria.
+  release-linux:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, linux]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fol-discord-linux-x86_64
+
+      - name: Somas de verificação
+        run: |
+          chmod +x fol-discord-linux-x86_64
+          sha256sum fol-discord-linux-x86_64 > SHA256SUMS-linux.txt
+          cat SHA256SUMS-linux.txt
+
+      - name: Atestado de procedência
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: fol-discord-linux-x86_64
+
+      - name: Publicar na release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            fol-discord-linux-x86_64
+            SHA256SUMS-linux.txt
