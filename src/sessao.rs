@@ -333,6 +333,20 @@ impl Sessao {
         self.cancelar.subscribe()
     }
 
+    /// Arma a janela agora, sem esperar o vigia ver o Discord nascer. Quem
+    /// chama é o atalho do Linux, um instante antes de abrir o Discord: ele
+    /// fala com o `discord.com` antes de o vigia notar que nasceu (2,4 s
+    /// contra 2,6 s, medido), e quando a sessão anterior acabou de fechar — o
+    /// `reiniciar-discord` — essas primeiras conexões sairiam direto.
+    ///
+    /// Só faz sentido sem Discord no ar. Com ele aberto, re-armar jogaria a
+    /// sessão em curso de volta no exterior e derrubaria o gateway no
+    /// fechamento. Essa checagem é de quem chama, que sabe ler processos.
+    pub fn rearmar(&self, agora: Instant) {
+        let mut estado = self.travar();
+        Self::abrir(&mut estado, agora);
+    }
+
     /// Reabre a janela: a sessão do Discord é outra, e a região dela ainda
     /// vai ser decidida.
     fn abrir(estado: &mut Estado, agora: Instant) {
@@ -399,6 +413,27 @@ mod tests {
         // subiu.
         assert!(!s.avaliar(t + Duration::from_secs(3600), COM_EXTERIOR));
         assert_eq!(s.fase(), Fase::Abertura);
+    }
+
+    #[test]
+    fn rearmar_reabre_uma_janela_ja_fechada() {
+        let t = t0();
+        let s = com_discord(t);
+        decisao(&s, t);
+        assert!(s.avaliar(t + SILENCIO, COM_EXTERIOR));
+        assert_eq!(s.fase(), Fase::Estabelecida);
+
+        // O Discord acabou de ser fechado e o vigia ainda não viu: o atalho
+        // avisa antes, e a janela já está aberta quando a primeira conexão
+        // do Discord novo chegar.
+        let depois = t + Duration::from_secs(60);
+        s.rearmar(depois);
+        assert_eq!(s.fase(), Fase::Abertura);
+        assert_eq!(s.armada_ha(depois), Duration::ZERO);
+
+        // E a janela re-armada fecha pelo mesmo critério de sempre.
+        assert!(!s.avaliar(depois + SILENCIO - Duration::from_secs(1), COM_EXTERIOR));
+        assert!(s.avaliar(depois + SILENCIO, COM_EXTERIOR));
     }
 
     #[test]
