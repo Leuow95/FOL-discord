@@ -79,8 +79,11 @@ async fn atender(mut cliente: TcpStream, pool: Pool, sessao: Arc<Sessao>) -> Res
                 abrir_pelo_exterior(&pool, &host, porta).await
             };
 
+            // A mídia estrangeira não é da janela: ela sai pelo exterior a
+            // sessão inteira, e a janela fechar não a derruba.
+            let da_janela = !routing::midia_estrangeira(&host);
             match aberta {
-                Ok(_) if fechou_no_meio(&mut aviso) => {
+                Ok(_) if da_janela && fechou_no_meio(&mut aviso) => {
                     // A janela fechou enquanto o aperto de mão corria. Esta
                     // conexão nasceria no exterior só para cair no instante
                     // seguinte — e o Discord, que já tinha recebido o OK,
@@ -92,7 +95,7 @@ async fn atender(mut cliente: TcpStream, pool: Pool, sessao: Arc<Sessao>) -> Res
                 }
                 Ok(s) => {
                     log::linha(&format!("exterior  {host}:{porta}"));
-                    (s, Some(aviso))
+                    (s, da_janela.then_some(aviso))
                 }
                 Err(e) => {
                     // Sem upstream sadio é melhor entregar direto do que
