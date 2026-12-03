@@ -164,6 +164,7 @@ fn main() -> Result<()> {
     }
 }
 
+#[cfg(windows)]
 fn ajuda() {
     println!(
         "\nfol-discord {}\n\n\
@@ -180,11 +181,26 @@ fn ajuda() {
          --manter-arquivos         limpa a configuração sem apagar a pasta instalada\n",
         env!("CARGO_PKG_VERSION")
     );
-    #[cfg(target_os = "linux")]
+}
+
+/// No Linux o serviço sobe pelo systemd do usuário, e `--sem-autostart` e
+/// `--manter-arquivos` não têm efeito nenhum — listá-las só confundiria.
+#[cfg(target_os = "linux")]
+fn ajuda() {
     println!(
-        "No Linux:\n  \
+        "\nfol-discord {}\n\n\
+         Uso:\n  \
+         fol-discord instalar      liga a correção, reabre o Discord e sobe no login\n  \
+         fol-discord desinstalar   remove tudo, sem deixar rastro\n  \
+         fol-discord status        mostra o estado atual\n  \
+         fol-discord reiniciar-discord fecha e abre só o Discord\n  \
          fol-discord abrir-discord [-- comando do discord...]\n                            \
-         avisa o serviço e abre o Discord com o PAC (é o que o atalho usa)\n"
+         avisa o serviço e abre o Discord com o PAC (é o que o atalho usa)\n  \
+         fol-discord rodar         roda em primeiro plano (para depurar)\n\n\
+         Opções:\n  \
+         --sem-reiniciar           não mexe no Discord aberto; a correção vale na\n                            \
+         próxima vez que você abrir pelo menu\n",
+        env!("CARGO_PKG_VERSION")
     );
 }
 
