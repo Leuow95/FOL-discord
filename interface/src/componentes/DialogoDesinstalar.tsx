@@ -14,11 +14,13 @@ export function DialogoDesinstalar({
   aoFechar,
   aoConfirmar,
   container,
+  linux,
 }: {
   aberto: boolean;
   aoFechar: () => void;
   aoConfirmar: () => Promise<void>;
   container: HTMLElement | null;
+  linux: boolean;
 }) {
   const [removendo, setRemovendo] = useState(false);
   const [pronto, setPronto] = useState(false);
@@ -64,7 +66,9 @@ export function DialogoDesinstalar({
                 Removido.
               </Dialog.Title>
               <Dialog.Description className="mt-2 text-[14px] leading-relaxed text-texto2">
-                O proxy automático do Windows voltou ao que era antes. Fechando.
+                {linux
+                  ? "O atalho do Discord voltou a ser o original. Fechando. O AppImage pode ser apagado."
+                  : "O proxy automático do Windows voltou ao que era antes. Fechando."}
               </Dialog.Description>
             </>
           ) : (
@@ -74,11 +78,19 @@ export function DialogoDesinstalar({
               </Dialog.Title>
               <Dialog.Description asChild>
                 <div className="mt-2 space-y-2 text-[14px] leading-relaxed text-texto2">
-                  <p>
-                    O proxy automático do Windows volta ao valor que tinha antes, o
-                    programa sai do PATH e a pasta é apagada. Nenhum arquivo do
-                    Discord é tocado.
-                  </p>
+                  {linux ? (
+                    <p>
+                      O atalho do Discord volta a ser o original, o serviço sai
+                      do systemd e tudo o que foi criado no seu $HOME é apagado.
+                      Nenhum arquivo do Discord é tocado.
+                    </p>
+                  ) : (
+                    <p>
+                      O proxy automático do Windows volta ao valor que tinha antes, o
+                      programa sai do PATH e a pasta é apagada. Nenhum arquivo do
+                      Discord é tocado.
+                    </p>
+                  )}
                   <p>
                     O Discord será fechado para que a próxima abertura volte a usar
                     sua conexão normal.

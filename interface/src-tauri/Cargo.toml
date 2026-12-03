@@ -19,6 +19,10 @@ tauri = { version = "2.2", features = ["tray-icon", "image-png"] }
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
+
+# Registro, tarefa agendada e API Win32 só existem no Windows. No Linux a
+# janela fala com o núcleo pela linha de comando e com o systemd do usuário.
+[target.'cfg(windows)'.dependencies]
 winreg = "0.52"
 # Encontrar e encerrar processos pela API, em vez de chamar `tasklist` e
 # `taskkill`: os dois utilitarios sao o que a heuristica de antivirus observa.

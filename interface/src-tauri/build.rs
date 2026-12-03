@@ -10,7 +10,13 @@ fn main() {
         .expect("a janela precisa continuar dentro do repositório do serviço");
     let manifesto_do_servico = raiz.join("Cargo.toml");
 
-    let origem = raiz.join("target").join("release").join("fol-discord.exe");
+    // `CARGO_CFG_TARGET_OS` é o sistema de destino, não o de quem compila.
+    let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+    let extensao = if windows { ".exe" } else { "" };
+    let origem = raiz
+        .join("target")
+        .join("release")
+        .join(format!("fol-discord{extensao}"));
 
     // A janela é distribuída como um único .exe. Em builds locais, compilamos
     // o serviço e o copiamos para OUT_DIR, onde `include_bytes!` o embute na
@@ -29,16 +35,19 @@ fn main() {
     }
 
     assert!(origem.is_file(), "o executável do serviço não foi gerado");
+    // O nome dentro do OUT_DIR é só a chave do `include_bytes!`; é o mesmo
+    // nos dois sistemas para o `servico.rs` não precisar de dois.
     let destino = PathBuf::from(env::var("OUT_DIR").unwrap()).join("fol-discord.exe");
     fs::copy(&origem, &destino).expect("não consegui embutir o serviço na janela");
 
     // O NSIS também precisa do núcleo como sidecar: o hook de desinstalação o
-    // chama antes de remover os arquivos da interface. O nome com target é o
+    // chama antes de remover os arquivos da interface. No AppImage o sidecar
+    // fica ao lado da janela, e é dele que a primeira abertura instala. O nome com target é o
     // padrão exigido por `bundle.externalBin` do Tauri.
     let alvo = env::var("TARGET").expect("o alvo Rust não foi informado");
     let pasta_sidecar = manifesto_da_janela.join("binaries");
     fs::create_dir_all(&pasta_sidecar).expect("não consegui preparar o sidecar do serviço");
-    let sidecar = pasta_sidecar.join(format!("fol-discord-{alvo}.exe"));
+    let sidecar = pasta_sidecar.join(format!("fol-discord-{alvo}{extensao}"));
     fs::copy(&origem, &sidecar).expect("não consegui preparar o sidecar do serviço");
 
     println!("cargo:rerun-if-changed={}", manifesto_do_servico.display());

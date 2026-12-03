@@ -24,8 +24,12 @@ export interface Atualizacao {
   url: string;
 }
 
+export type Sistema = "windows" | "linux";
+
 export interface Status {
   versao: string;
+  /** Ausente nas versões que só existiam no Windows. */
+  sistema?: Sistema;
   estado: Estado;
   autostart: boolean;
   pac_ligado: boolean;
