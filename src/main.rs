@@ -102,6 +102,13 @@ pub fn caminho_ultima_validacao() -> PathBuf {
     pasta_dados().join("ultima-validacao-ms")
 }
 
+/// Existe enquanto a correção está pausada. É a pausa que sobrevive a um
+/// reinício do serviço; o serviço lê o arquivo ao subir.
+#[cfg(target_os = "linux")]
+pub fn caminho_pausado() -> PathBuf {
+    pasta_dados().join("pausado")
+}
+
 fn piscina_pronta() -> bool {
     caminho_marcador().exists()
 }
@@ -157,6 +164,10 @@ fn main() -> Result<()> {
         "rodar" => rodar(),
         #[cfg(target_os = "linux")]
         "abrir-discord" => abrir_discord(&args),
+        #[cfg(target_os = "linux")]
+        "pausar" => definir_pausa(true),
+        #[cfg(target_os = "linux")]
+        "retomar" => definir_pausa(false),
         _ => {
             ajuda();
             Ok(())
@@ -196,6 +207,8 @@ fn ajuda() {
          fol-discord reiniciar-discord fecha e abre só o Discord\n  \
          fol-discord abrir-discord [-- comando do discord...]\n                            \
          avisa o serviço e abre o Discord com o PAC (é o que o atalho usa)\n  \
+         fol-discord pausar        tudo do Discord sai direto, até retomar\n  \
+         fol-discord retomar       religa a correção (vale na próxima abertura)\n  \
          fol-discord rodar         roda em primeiro plano (para depurar)\n\n\
          Opções:\n  \
          --sem-reiniciar           não mexe no Discord aberto; a correção vale na\n                            \
@@ -217,6 +230,30 @@ fn desinstalar(_manter_arquivos: bool) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn status() -> Result<()> {
     linux::status()
+}
+
+/// Grava a pausa antes de avisar: com o serviço fora do ar, ela vale quando
+/// ele subir. Com ele no ar, vale na hora.
+#[cfg(target_os = "linux")]
+fn definir_pausa(pausar: bool) -> Result<()> {
+    std::fs::create_dir_all(pasta_dados()).context("criando a pasta de dados")?;
+    if pausar {
+        std::fs::write(caminho_pausado(), b"").context("gravando a pausa")?;
+    } else {
+        match std::fs::remove_file(caminho_pausado()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).context("apagando a pausa");
+            }
+            _ => {}
+        }
+    }
+    let aviso = controle::enviar(if pausar { "pausar" } else { "retomar" });
+    match (pausar, aviso) {
+        (true, Ok(())) => println!("Pausado: o Discord fala direto até você retomar."),
+        (false, Ok(())) => println!("Retomado: vale na próxima vez que o Discord abrir."),
+        (_, Err(e)) => println!("Gravado; o serviço não respondeu ({e:#}) e lê isso quando subir."),
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -405,7 +442,11 @@ fn vigiar_sessao(sessao: std::sync::Arc<sessao::Sessao>, piscina: pool::Pool) {
         let principal = discord::principal();
         match sessao.observar_discord(principal, agora) {
             Some(sessao::Mudanca::DiscordNovo) => {
-                socks::log::linha("Discord novo no ar; a correção vale para esta sessão");
+                socks::log::linha(if sessao.pausada() {
+                    "Discord novo no ar; a correção está pausada e ele fala direto"
+                } else {
+                    "Discord novo no ar; a correção vale para esta sessão"
+                });
                 #[cfg(target_os = "linux")]
                 if let Some(id) = principal {
                     avisar_se_sem_pac(id.pid);
@@ -442,6 +483,11 @@ fn rodar() -> Result<()> {
     rt.block_on(async move {
         let piscina = pool::Pool::nova();
         let sessao = std::sync::Arc::new(sessao::Sessao::nova(std::time::Instant::now()));
+        #[cfg(target_os = "linux")]
+        if caminho_pausado().exists() {
+            sessao.definir_pausa(true);
+            socks::log::linha("a correção está pausada; o Discord fala direto");
+        }
         vigiar_sessao(sessao.clone(), piscina.clone());
 
         tokio::spawn({

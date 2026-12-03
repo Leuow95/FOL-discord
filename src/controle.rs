@@ -15,7 +15,14 @@
 //! -> abrindo
 //! <- pronto <n>        a janela está armada e a piscina tem n proxies
 //! <- discord-aberto    já havia um Discord; nada foi re-armado
+//!
+//! -> pausar | retomar  a janela gráfica ou `fol-discord pausar`
+//! <- ok
 //! ```
+//!
+//! A pausa vive no serviço, e não no PAC como no Windows: o PAC está na linha
+//! de comando do Discord e não sai dela com ele aberto. Quem pede grava antes
+//! o arquivo `pausado`, que é o que vale quando o serviço sobe de novo.
 
 use anyhow::{bail, Context, Result};
 use std::{
@@ -96,6 +103,18 @@ async fn atender(conexao: tokio::net::UnixStream, sessao: Arc<Sessao>, piscina: 
 
     let resposta = match linha.trim() {
         "abrindo" => abrindo(&sessao, &piscina).await,
+        "pausar" => {
+            if sessao.definir_pausa(true) {
+                socks::log::linha("correção pausada; o Discord passa a falar direto");
+            }
+            "ok\n".into()
+        }
+        "retomar" => {
+            if sessao.definir_pausa(false) {
+                socks::log::linha("correção retomada; vale na próxima abertura do Discord");
+            }
+            "ok\n".into()
+        }
         outro => format!("erro comando desconhecido: {outro}\n"),
     };
     let _ = escrita.write_all(resposta.as_bytes()).await;
@@ -115,7 +134,11 @@ async fn abrindo(sessao: &Sessao, piscina: &Pool) -> String {
     }
 
     sessao.rearmar(Instant::now());
-    socks::log::linha("o atalho avisou que o Discord vai abrir; janela armada");
+    socks::log::linha(if sessao.pausada() {
+        "o atalho avisou que o Discord vai abrir; a correção está pausada"
+    } else {
+        "o atalho avisou que o Discord vai abrir; janela armada"
+    });
 
     let fim = Instant::now() + ESPERA_PISCINA;
     while piscina.quantidade() == 0 && Instant::now() < fim {
@@ -136,6 +159,22 @@ pub fn anunciar_abertura() -> Result<Resposta> {
     let mut linha = String::new();
     BufReader::new(conexao).read_line(&mut linha)?;
     ler_resposta(&linha)
+}
+
+/// Manda `pausar` ou `retomar` ao serviço e espera o `ok`.
+pub fn enviar(comando: &str) -> Result<()> {
+    let mut conexao = std::os::unix::net::UnixStream::connect(caminho_socket())
+        .context("o serviço não respondeu")?;
+    conexao.set_write_timeout(Some(FOLGA))?;
+    conexao.set_read_timeout(Some(FOLGA))?;
+    conexao.write_all(format!("{comando}\n").as_bytes())?;
+
+    let mut linha = String::new();
+    BufReader::new(conexao).read_line(&mut linha)?;
+    match linha.trim() {
+        "ok" => Ok(()),
+        outra => bail!("resposta inesperada do serviço: {outra:?}"),
+    }
 }
 
 fn ler_resposta(linha: &str) -> Result<Resposta> {
