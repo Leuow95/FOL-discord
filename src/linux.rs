@@ -498,6 +498,10 @@ pub fn status() -> Result<()> {
         if crate::porta_ocupada(crate::PORTA_PAC) { "escutando" } else { "fechada" },
     );
     println!("  proxies    : {}", sim_nao(crate::piscina_pronta()));
+    println!(
+        "  correção   : {}",
+        if crate::caminho_pausado().exists() { "PAUSADA (fol-discord retomar)" } else { "ligada" }
+    );
 
     let atalhos: Vec<&Path> = manifesto
         .arquivos

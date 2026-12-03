@@ -16,6 +16,7 @@ export function Acoes({
   autostart,
   autostartOcupado,
   desabilitado,
+  linux,
   aoVerificar,
   aoReiniciarDiscord,
   aoMudarAutostart,
@@ -25,6 +26,7 @@ export function Acoes({
   autostart: boolean;
   autostartOcupado: boolean;
   desabilitado: boolean;
+  linux: boolean;
   aoVerificar: () => void;
   aoReiniciarDiscord: () => void;
   aoMudarAutostart: (v: boolean) => void;
@@ -106,7 +108,9 @@ export function Acoes({
           className="flex h-9 cursor-pointer items-center gap-3 rounded-lg border border-borda bg-superficie pr-2 pl-3.5 shadow-cartao transition-colors duration-150 hover:bg-[#F5F3F0]"
           title={
             autostart
-              ? "A correção sobe junto com o Windows"
+              ? linux
+                ? "O ícone volta à bandeja quando você entra na sessão"
+                : "A correção sobe junto com o Windows"
               : "A correção só vale depois que você abrir o programa"
           }
         >

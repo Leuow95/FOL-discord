@@ -60,18 +60,25 @@ a janela no fim. Serve para quem prefere o terminal ou instala em vários PCs.
 
 ### Linux
 
-A mesma correção, pelo terminal, sem `sudo`:
+A mesma correção, sem `sudo`. Com janela e ícone na bandeja, baixe o
+`FOL-discord-linux-x86_64.AppImage` e abra:
+
+```bash
+chmod +x FOL-discord-linux-x86_64.AppImage
+./FOL-discord-linux-x86_64.AppImage
+```
+
+Ou só pelo terminal, com o `fol-discord-linux-x86_64`:
 
 ```bash
 chmod +x fol-discord-linux-x86_64
 ./fol-discord-linux-x86_64 instalar
 ```
 
-Baixe o `fol-discord-linux-x86_64` da [página de releases](https://github.com/schacal/FOL-discord/releases/latest).
+Os dois estão na [página de releases](https://github.com/schacal/FOL-discord/releases/latest).
 Depois é só abrir o Discord pelo menu, como sempre. Testado no Ubuntu com o
-Discord em Snap; o `.deb` e o Flatpak são cobertos, mas ainda sem teste numa
-máquina de verdade. No Linux não há janela nem bandeja, só o serviço e o
-comando — os detalhes estão em [Linux](docs/linux.md).
+Discord em Snap e no Fedora com o Discord em Flatpak; o `.deb` é coberto, mas
+ainda sem teste numa máquina de verdade. Os detalhes estão em [Linux](docs/linux.md).
 
 ## O que ele faz
 

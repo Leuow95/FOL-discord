@@ -1,7 +1,8 @@
 //! Janela de gerenciamento do FOL-discord.
 //!
-//! A interface é opcional: o serviço sobe com o Windows sozinho e continua
-//! corrigindo com esta janela fechada. Aqui só existe a moldura — a bandeja, o
+//! A interface é opcional: o serviço sobe com o sistema sozinho e continua
+//! corrigindo com esta janela fechada. No Linux a bandeja não recebe clique,
+//! só abre o menu — por isso "Abrir" é o primeiro item dele. Aqui só existe a moldura — a bandeja, o
 //! esconder ao fechar, e o comando que religa o serviço quando ele caiu.
 //!
 //! Toda conversa com o serviço acontece do lado do webview, por HTTP em
@@ -18,7 +19,14 @@ use tauri::{
 };
 
 mod servico;
+#[cfg(windows)]
 mod inicializacao;
+// As mesmas funções, com autostart XDG e o núcleo como desinstalador.
+#[cfg(target_os = "linux")]
+#[path = "inicializacao_linux.rs"]
+mod inicializacao;
+// No Linux quem lida com processos é o núcleo e o systemd.
+#[cfg(windows)]
 mod processos;
 
 const BANDEJA: &str = "principal";

@@ -4,12 +4,41 @@ O mesmo programa, com o mesmo núcleo: a janela de abertura, a piscina de
 proxies, o roteamento e o PAC são exatamente os do Windows. O que muda é como o
 Discord fica sabendo do PAC, e quem cuida do serviço.
 
-Testado no Ubuntu com GNOME e o Discord em **Snap**. O `.deb` oficial e o
-**Flatpak** são cobertos pelo código e pelos testes, mas ainda não foram
-testados numa máquina de verdade — se você usa um deles, um relato numa issue
-ajuda.
+Testado no Ubuntu com GNOME e o Discord em **Snap**, e no Fedora com bspwm e o
+Discord em **Flatpak**. O `.deb` oficial é coberto pelo código e pelos testes,
+mas ainda não foi testado numa máquina de verdade — se você usa ele, um relato
+numa issue ajuda.
 
 ## Instalar
+
+### Com janela
+
+Baixe o `FOL-discord-linux-x86_64.AppImage` da [página de releases](https://github.com/schacal/FOL-discord/releases/latest) e abra:
+
+```bash
+chmod +x FOL-discord-linux-x86_64.AppImage
+./FOL-discord-linux-x86_64.AppImage
+```
+
+A janela é a mesma do Windows. Na primeira abertura ela instala o serviço com o
+mesmo `fol-discord instalar` de baixo, reabre o Discord uma vez e liga o
+**Iniciar com o PC**, que põe o ícone na bandeja quando você entra na sessão
+(`~/.config/autostart/fol-discord-janela.desktop`). Fechar a janela a esconde
+na bandeja; o serviço continua com ela fechada ou sem ela.
+
+Diferenças do Windows:
+
+- **A bandeja só tem menu.** No Linux o ícone não recebe clique; "Abrir" é o
+  primeiro item do menu. O GNOME precisa da extensão *AppIndicator* para
+  mostrar ícones de bandeja; KDE, XFCE, Cinnamon e barras como o polybar
+  mostram sem nada.
+- **Guarde o AppImage num lugar fixo.** O autostart aponta para o arquivo;
+  mudou de pasta, abra de novo e ele se corrige.
+- **Atualizar** é baixar o AppImage novo, abrir e apagar o antigo. Abrir um
+  AppImage de versão diferente da instalada reinstala o serviço e reabre o
+  Discord uma vez.
+
+### Só pelo terminal
 
 Baixe o `fol-discord-linux-x86_64` da [página de releases](https://github.com/schacal/FOL-discord/releases/latest) e rode:
 
@@ -42,7 +71,7 @@ antigas.
 ### Conferindo o arquivo
 
 ```bash
-sha256sum fol-discord-linux-x86_64
+sha256sum fol-discord-linux-x86_64 FOL-discord-linux-x86_64.AppImage
 ```
 
 Compare com o `SHA256SUMS-linux.txt` da mesma release. Com o GitHub CLI dá para
@@ -134,6 +163,8 @@ O nome do atalho é o que cada pacote usa: `discord_discord.desktop` no Snap,
 fol-discord status              # o estado atual
 fol-discord reiniciar-discord   # fecha e reabre só o Discord, pela correção
 fol-discord abrir-discord       # abre o Discord pela correção (o atalho usa este)
+fol-discord pausar              # tudo do Discord sai direto, até retomar
+fol-discord retomar             # religa a correção (vale na próxima abertura)
 fol-discord desinstalar         # remove tudo
 fol-discord rodar               # o serviço em primeiro plano, para depurar
 ```
@@ -143,6 +174,19 @@ O log sai no arquivo e no journald:
 ```bash
 journalctl --user -u fol-discord -f
 ```
+
+## Pausar
+
+No Windows pausar tira o PAC do proxy do sistema. Aqui o PAC está na linha de
+comando do Discord e não sai dela com ele aberto, então quem pausa é o
+**serviço**: pausado, nada sai pelo exterior, nem na abertura, e quem estava
+no exterior é derrubado e reconecta direto. A pausa é o arquivo
+`~/.local/share/fol-discord/pausado`, e continua valendo depois de reiniciar o
+serviço ou o computador. O botão da janela e o item da bandeja fazem o mesmo
+que `fol-discord pausar` e `retomar`.
+
+Retomar não muda a sessão que já está aberta: a região dela foi decidida
+quando ela nasceu. Reinicie o Discord para a correção valer de novo.
 
 ## Desinstalar
 
@@ -155,6 +199,9 @@ original de qualquer arquivo que já existia. Desinstalar segue esse manifesto:
 apaga o que foi criado, devolve o que foi trocado, remove as pastas que criou se
 ficaram vazias, e apaga a pasta de dados. Um atalho que você mudou depois da
 instalação não é apagado.
+
+Pela janela, **Desinstalar** faz o mesmo e tira também o autostart da
+bandeja. O AppImage é um arquivo seu: apague quando quiser.
 
 Se o Discord estiver aberto pela correção, ele é fechado: o PAC que ele leu
 aponta para um proxy que acabou de sair do ar. Abra de novo pelo menu e ele já

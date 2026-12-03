@@ -192,10 +192,23 @@ export default function App() {
     }
   }
 
+  const linux = status.sistema === "linux";
+
   const alternarPausa = () =>
     executar("pausa", async () => {
-      if (status.estado === "pausado") await servico.retomar();
-      else await servico.pausar();
+      if (status.estado === "pausado") {
+        await servico.retomar();
+        // No Linux a pausa vive no serviço, e o Discord aberto já nasceu
+        // falando direto: a região dele só muda numa abertura nova.
+        return linux
+          ? {
+              tom: "ok",
+              titulo: "Retomado",
+              frase: "Vale na próxima vez que o Discord abrir. Reinicie-o para valer agora.",
+            }
+          : null;
+      }
+      await servico.pausar();
       return null;
     });
 
@@ -247,7 +260,9 @@ export default function App() {
       setAviso({
         tom: "ok",
         titulo: "Download aberto",
-        frase: "Quando terminar, abra o instalador para concluir a atualização.",
+        frase: linux
+          ? "Quando terminar, abra o AppImage novo e apague o antigo."
+          : "Quando terminar, abra o instalador para concluir a atualização.",
       });
     } catch {
       setAviso({
@@ -306,6 +321,7 @@ export default function App() {
           autostart={status.autostart}
           autostartOcupado={ocupado === "autostart"}
           desabilitado={status.estado === "parado"}
+          linux={linux}
           aoVerificar={() => void verificar()}
           aoReiniciarDiscord={() => void reiniciarDiscord()}
           aoMudarAutostart={(v) => void mudarAutostart(v)}
@@ -327,6 +343,7 @@ export default function App() {
           aoFechar={() => setDialogoAberto(false)}
           aoConfirmar={desinstalar}
           container={janela}
+          linux={linux}
         />
       </div>
 

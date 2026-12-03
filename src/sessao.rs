@@ -104,6 +104,8 @@ struct Estado {
     /// primeira soma para o silêncio, senão o proxy derrubando o gateway
     /// repetidas vezes estica a janela até o teto.
     gateway_contado: bool,
+    /// A pessoa pausou a correção: tudo sai direto, em qualquer fase.
+    pausada: bool,
 }
 
 pub struct Sessao {
@@ -152,6 +154,7 @@ impl Sessao {
                 gateways: 0,
                 gateway_caiu_em: None,
                 gateway_contado: false,
+                pausada: false,
             }),
             cancelar,
         }
@@ -166,6 +169,27 @@ impl Sessao {
 
     pub fn fase(&self) -> Fase {
         self.travar().fase
+    }
+
+    pub fn pausada(&self) -> bool {
+        self.travar().pausada
+    }
+
+    /// Liga ou desliga a pausa. Pausar derruba quem estava no exterior, pelo
+    /// mesmo aviso de quando a janela fecha: o Discord reconecta direto, e a
+    /// pausa vale na hora — com o PAC na linha de comando, não há como tirá-lo
+    /// de um Discord aberto. Devolve se o estado mudou.
+    pub fn definir_pausa(&self, pausada: bool) -> bool {
+        let mut estado = self.travar();
+        if estado.pausada == pausada {
+            return false;
+        }
+        estado.pausada = pausada;
+        drop(estado);
+        if pausada {
+            let _ = self.cancelar.send(());
+        }
+        true
     }
 
     /// Há quanto tempo a janela atual está armada — desde que abriu, mesmo
@@ -365,6 +389,24 @@ impl Sessao {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pausar_derruba_quem_esta_no_exterior_e_so_avisa_na_mudanca() {
+        let s = Sessao::nova(Instant::now());
+        let mut aviso = s.assinar_cancelamento();
+        assert!(!s.pausada());
+
+        assert!(s.definir_pausa(true));
+        assert!(s.pausada());
+        assert!(aviso.try_recv().is_ok(), "pausar derruba o exterior");
+
+        assert!(!s.definir_pausa(true), "pausar de novo não é mudança");
+        assert!(aviso.try_recv().is_err());
+
+        assert!(s.definir_pausa(false));
+        assert!(!s.pausada());
+        assert!(aviso.try_recv().is_err(), "retomar não derruba nada");
+    }
 
     const COM_EXTERIOR: bool = true;
     const SEM_EXTERIOR: bool = false;
