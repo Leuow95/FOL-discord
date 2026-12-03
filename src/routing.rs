@@ -66,38 +66,16 @@ pub fn nome_bem_formado(host: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
-/// Servidor de mídia (`c-<cidade><n>-<hash>.discord.media`) fora do Brasil
-/// — o servidor da transmissão de outra pessoa, quando ela está noutra
-/// região. Conectar nele pelo IP brasileiro dá erro 2012 ao assistir,
-/// medido no Linux com a janela ainda aberta: a sinalização para `c-ord08`
-/// saiu direto e foi recusada, enquanto a voz em `c-gru17`, também direta,
-/// funcionava. Então ele sai pelo exterior em qualquer fase, e a janela
-/// fechar não o derruba — ver `socks.rs`.
-pub fn midia_estrangeira(host: &str) -> bool {
-    let host = normalizar(host);
-    let Some(rotulo) = host.strip_suffix(".discord.media") else {
-        return false;
-    };
-    let Some(resto) = rotulo.strip_prefix("c-") else {
-        return false;
-    };
-    let cidade: String = resto.chars().take_while(|c| c.is_ascii_lowercase()).collect();
-    cidade.len() == 3 && cidade != "gru" && !rotulo.contains('.')
-}
-
 pub fn decidir(host: &str, fase: Fase) -> Rota {
-    let host = normalizar(host);
-    if !nome_bem_formado(&host) {
-        return Rota::Direta;
-    }
-    if midia_estrangeira(&host) {
-        return Rota::Exterior;
-    }
-
     // Com a sessão já aberta, a região está decidida e gravada nela. Continuar
     // saindo pelo exterior a partir daqui não compra correção nenhuma — só
     // paga latência, e no cano por onde passam as mensagens.
     if fase == Fase::Estabelecida {
+        return Rota::Direta;
+    }
+
+    let host = normalizar(host);
+    if !nome_bem_formado(&host) {
         return Rota::Direta;
     }
     if DISCORD.iter().any(|d| casa(&host, d)) {
@@ -166,36 +144,6 @@ mod tests {
         ] {
             assert_eq!(decidir(h, Fase::Abertura), Rota::Direta, "{h}");
         }
-    }
-
-    #[test]
-    fn midia_fora_do_brasil_sai_por_fora_em_qualquer_fase() {
-        for fase in [Fase::Abertura, Fase::Estabelecida] {
-            for h in [
-                "c-ord08-cfc1a6ea.discord.media",
-                "c-dfw07-1740df7e.discord.media",
-                "C-IAD03-ABCDEF01.DISCORD.MEDIA.",
-            ] {
-                assert_eq!(decidir(h, fase), Rota::Exterior, "{h} {fase:?}");
-            }
-            // A voz no Brasil continua direta nas duas fases.
-            assert_eq!(decidir("c-gru17-851904d3.discord.media", fase), Rota::Direta);
-        }
-        // Só o servidor de mídia em si; nem o resto do domínio, nem um nome
-        // que só se parece com ele.
-        for h in [
-            "c-gru17-851904d3.discord.media",
-            "latency.discord.media",
-            "discord.media",
-            "x.c-ord08-cfc1a6ea.discord.media",
-            "c-ord08-cfc1a6ea.discord.media.evil.net",
-        ] {
-            assert!(!midia_estrangeira(h), "{h}");
-        }
-        assert_eq!(
-            decidir("c-ord08-cfc1a6ea.discord.media.evil.net", Fase::Abertura),
-            Rota::Direta
-        );
     }
 
     #[test]
