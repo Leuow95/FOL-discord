@@ -20,14 +20,24 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(windows)]
 use winreg::{enums::*, RegKey};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+#[cfg(windows)]
 const PORTA_PAC: u16 = 9251;
+#[cfg(windows)]
 const IMAGEM_DO_SERVICO: &str = "fol-discord.exe";
+#[cfg(windows)]
 const CHAVE_INTERNET: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+/// O nome do núcleo ao lado da janela, dentro do AppImage.
+#[cfg(target_os = "linux")]
+const NOME_DO_SERVICO: &str = "fol-discord";
+/// A unidade do systemd do usuário que o `fol-discord instalar` cria.
+#[cfg(target_os = "linux")]
+const UNIDADE: &str = "fol-discord";
 const URL_ULTIMA_RELEASE: &str = "https://api.github.com/repos/schacal/FOL-discord/releases/latest";
 const INTERVALO_ATUALIZACAO: Duration = Duration::from_secs(6 * 60 * 60);
 /// Folga mínima entre duas consultas disparadas por mostrar a janela.
@@ -64,6 +74,8 @@ pub struct Atualizacao {
 #[derive(Serialize)]
 pub struct Status {
     versao: String,
+    /// "windows" ou "linux": o frontend troca os textos que falam do sistema.
+    sistema: &'static str,
     estado: &'static str,
     autostart: bool,
     pac_ligado: bool,
@@ -90,13 +102,44 @@ pub struct Verificacao {
     mensagem: String,
 }
 
+#[cfg(windows)]
 fn pasta_dados() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
     PathBuf::from(base).join("FolDiscord")
 }
 
+#[cfg(windows)]
 pub fn executavel_instalado() -> PathBuf {
     pasta_dados().join("fol-discord.exe")
+}
+
+#[cfg(target_os = "linux")]
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Os mesmos caminhos que o núcleo usa em `linux.rs`: a pasta XDG de dados
+/// e o binário em `~/.local/bin`, que é o que a unidade do systemd chama.
+#[cfg(target_os = "linux")]
+fn pasta_dados() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home().join(".local/share"))
+        .join("fol-discord")
+}
+
+#[cfg(target_os = "linux")]
+pub fn executavel_instalado() -> PathBuf {
+    home().join(".local/bin/fol-discord")
+}
+
+/// Existe enquanto a correção está pausada; quem grava é o núcleo.
+#[cfg(target_os = "linux")]
+fn caminho_pausado() -> PathBuf {
+    pasta_dados().join("pausado")
 }
 
 fn caminho_log() -> PathBuf {
@@ -118,16 +161,30 @@ fn caminho_ultima_validacao() -> PathBuf {
     pasta_dados().join("ultima-validacao-ms")
 }
 
+#[cfg(windows)]
 fn url_pac() -> String {
     format!("http://127.0.0.1:{PORTA_PAC}/proxy.pac")
 }
 
 /// Não abrimos uma conexão SOCKS só para ver se o processo existe: o serviço
 /// registra esse teste como `early eof`, poluindo o histórico da atividade.
+#[cfg(windows)]
 fn servico_rodando() -> bool {
     crate::processos::esta_rodando(IMAGEM_DO_SERVICO)
 }
 
+/// No Linux quem cuida do serviço é o systemd do usuário, e é ele quem sabe.
+#[cfg(target_os = "linux")]
+fn servico_rodando() -> bool {
+    Command::new("systemctl")
+        .args(["--user", "is-active", "--quiet", UNIDADE])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg_attr(not(windows), allow(unused_mut))]
 fn comando_oculto(programa: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut comando = Command::new(programa);
     #[cfg(windows)]
@@ -138,6 +195,7 @@ fn comando_oculto(programa: impl AsRef<std::ffi::OsStr>) -> Command {
     comando
 }
 
+#[cfg(windows)]
 fn encerrar_copias_antigas() {
     // Esta janela chama-se `fol-discord-janela.exe`, então não há risco de
     // encerrar a si própria — ao contrário do serviço, que compartilha o nome
@@ -147,6 +205,7 @@ fn encerrar_copias_antigas() {
 
 /// O instalador grava o serviço como `fol-discord.exe` ao lado desta janela.
 /// É a mesma cópia que o `hooks.nsh` chama na desinstalação.
+#[cfg(windows)]
 fn origem_do_servico() -> Option<PathBuf> {
     let ao_lado = std::env::current_exe()
         .ok()?
@@ -157,16 +216,17 @@ fn origem_do_servico() -> Option<PathBuf> {
 
 /// Em `cargo tauri dev` não existe instalador para colocar o serviço ao lado,
 /// então a cópia embutida cobre esse caso — e só ele.
-#[cfg(debug_assertions)]
+#[cfg(all(windows, debug_assertions))]
 fn gravar_copia_de_desenvolvimento(novo: &Path) -> Result<(), String> {
     fs::write(novo, SERVICO_EMBUTIDO).map_err(|e| format!("não consegui preparar o serviço: {e}"))
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(all(windows, not(debug_assertions)))]
 fn gravar_copia_de_desenvolvimento(_novo: &Path) -> Result<(), String> {
     Err("não encontrei o serviço ao lado da janela; reinstale o FOL-discord pelo instalador".into())
 }
 
+#[cfg(windows)]
 fn gravar_servico(destino: &Path) -> Result<(), String> {
     let pasta = destino
         .parent()
@@ -198,6 +258,7 @@ fn mesmos_bytes(a: &Path, b: &Path) -> bool {
 /// que acabou de chegar. Quando divergem, houve atualização por cima e o
 /// serviço antigo continua no ar sem ninguém perceber. Sem instalador ao lado
 /// (`cargo tauri dev`) não há com o que comparar.
+#[cfg(windows)]
 fn copia_instalada_e_a_do_instalador(destino: &Path) -> bool {
     match origem_do_servico() {
         Some(origem) => mesmos_bytes(&origem, destino),
@@ -207,6 +268,7 @@ fn copia_instalada_e_a_do_instalador(destino: &Path) -> bool {
 
 /// Garante que a cópia estável esteja instalada e inicia a instalação sem
 /// bloquear a janela enquanto a piscina de proxies é validada.
+#[cfg(windows)]
 pub fn garantir_servico(reiniciar_discord: bool, criar_run_legado: bool) -> Result<(), String> {
     let destino = executavel_instalado();
     if destino.exists() && servico_rodando() {
@@ -253,12 +315,95 @@ pub fn garantir_servico(reiniciar_discord: bool, criar_run_legado: bool) -> Resu
         .map_err(|e| format!("não consegui iniciar a instalação: {e}"))
 }
 
+#[cfg(windows)]
 fn pac_ativo() -> bool {
     hkcu()
         .open_subkey(CHAVE_INTERNET)
         .and_then(|chave| chave.get_value::<String, _>("AutoConfigURL"))
         .map(|url| url.eq_ignore_ascii_case(&url_pac()))
         .unwrap_or(false)
+}
+
+
+/// De onde vem o núcleo que a janela instala. No AppImage ele é o sidecar ao
+/// lado da janela; em `cargo tauri dev` não há sidecar, e a cópia embutida é
+/// gravada na pasta de dados — com permissão de execução, senão ela não roda.
+#[cfg(target_os = "linux")]
+fn origem_do_servico() -> Result<PathBuf, String> {
+    let ao_lado = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|pasta| pasta.join(NOME_DO_SERVICO)))
+        .filter(|caminho| caminho.is_file());
+    if let Some(caminho) = ao_lado {
+        return Ok(caminho);
+    }
+    copia_de_desenvolvimento()
+}
+
+#[cfg(all(target_os = "linux", debug_assertions))]
+fn copia_de_desenvolvimento() -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let pasta = pasta_dados();
+    fs::create_dir_all(&pasta).map_err(|e| format!("não consegui criar a pasta: {e}"))?;
+    let caminho = pasta.join("fol-discord.desenvolvimento");
+    fs::write(&caminho, SERVICO_EMBUTIDO).map_err(|e| format!("não consegui preparar o serviço: {e}"))?;
+    fs::set_permissions(&caminho, fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("não consegui preparar o serviço: {e}"))?;
+    Ok(caminho)
+}
+
+#[cfg(all(target_os = "linux", not(debug_assertions)))]
+fn copia_de_desenvolvimento() -> Result<PathBuf, String> {
+    Err("não encontrei o serviço ao lado da janela; baixe o AppImage de novo".into())
+}
+
+/// A instalação que esta janela disparou e que ainda pode estar correndo —
+/// validar a piscina leva segundos, e "Verificar agora" clicado nesse meio
+/// não pode disparar uma segunda por cima.
+#[cfg(target_os = "linux")]
+static INSTALACAO: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+/// No Linux o `fol-discord instalar` já sabe tudo: copia o binário para
+/// `~/.local/bin`, sobrepõe o atalho do Discord, sobe a unidade do systemd e
+/// troca uma versão antiga que esteja rodando. A janela só decide se precisa
+/// chamá-lo — serviço parado, ou cópia instalada diferente da que veio com
+/// ela — e não repete nada disso. A pausa é um arquivo que o `instalar` não
+/// toca, então atualizar não religa a correção de quem tinha pausado.
+#[cfg(target_os = "linux")]
+pub fn garantir_servico(reiniciar_discord: bool, _criar_run_legado: bool) -> Result<(), String> {
+    let mut instalacao = INSTALACAO.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(filho) = instalacao.as_mut() {
+        if matches!(filho.try_wait(), Ok(None)) {
+            return Ok(());
+        }
+    }
+
+    let origem = origem_do_servico()?;
+    let destino = executavel_instalado();
+    if servico_rodando() && mesmos_bytes(&origem, &destino) {
+        return Ok(());
+    }
+
+    let mut comando = Command::new(&origem);
+    comando
+        .arg("instalar")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if !reiniciar_discord {
+        comando.arg("--sem-reiniciar");
+    }
+    let filho = comando
+        .spawn()
+        .map_err(|e| format!("não consegui iniciar a instalação: {e}"))?;
+    *instalacao = Some(filho);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn pac_ativo() -> bool {
+    !caminho_pausado().exists()
 }
 
 fn dados_da_piscina() -> (u32, Option<ProxyEmUso>) {
@@ -328,6 +473,7 @@ pub fn status() -> Status {
 
     Status {
         versao: env!("CARGO_PKG_VERSION").to_string(),
+        sistema: if cfg!(windows) { "windows" } else { "linux" },
         estado,
         autostart,
         pac_ligado,
@@ -408,6 +554,24 @@ fn versao_mais_nova(remota: &str, local: &str) -> bool {
     false
 }
 
+/// Os nomes do pacote que a pessoa baixa, com versão e estável, nessa ordem.
+#[cfg(windows)]
+fn nomes_do_pacote(versao: &str) -> [String; 2] {
+    [
+        format!("FOL-discord_{versao}_x64-setup.exe"),
+        "FOL-discord-setup.exe".into(),
+    ]
+}
+
+/// No Linux é o AppImage: o nome que o Tauri carimba e a cópia estável.
+#[cfg(target_os = "linux")]
+fn nomes_do_pacote(versao: &str) -> [String; 2] {
+    [
+        format!("FOL-discord_{versao}_amd64.AppImage"),
+        "FOL-discord-linux-x86_64.AppImage".into(),
+    ]
+}
+
 fn atualizacao_da_release(corpo: &str, versao_local: &str) -> Option<Atualizacao> {
     let release: ReleaseGithub = serde_json::from_str(corpo).ok()?;
     if release.draft || release.prerelease || !versao_mais_nova(&release.tag_name, versao_local) {
@@ -425,9 +589,10 @@ fn atualizacao_da_release(corpo: &str, versao_local: &str) -> Option<Atualizacao
     // segundo, e quem estava na v0.2.4 nunca soube dela — por isso os dois
     // servem, nessa ordem. O que não muda: o asset precisa estar dentro da
     // própria release deste repositório, nunca num endereço de fora.
-    let nome_do_setup = format!("FOL-discord_{versao}_x64-setup.exe");
-    let asset = [nome_do_setup.as_str(), "FOL-discord-setup.exe"]
-        .into_iter()
+    let nomes = nomes_do_pacote(versao);
+    let asset = nomes
+        .iter()
+        .map(String::as_str)
         .find_map(|nome| {
             release.assets.iter().find(|asset| {
                 asset.name == nome && asset.browser_download_url == format!("{pasta_da_release}{nome}")
@@ -565,10 +730,12 @@ pub fn conexoes() -> Vec<Conexao> {
     interpretar_conexoes(&log, hora_utc)
 }
 
+#[cfg(windows)]
 fn hkcu() -> RegKey {
     RegKey::predef(HKEY_CURRENT_USER)
 }
 
+#[cfg(windows)]
 pub fn pausar() -> Result<(), String> {
     if !executavel_instalado().exists() {
         return Err("o serviço ainda não está instalado".into());
@@ -583,6 +750,7 @@ pub fn pausar() -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
 pub fn retomar() -> Result<(), String> {
     if !executavel_instalado().exists() {
         return Err("o serviço ainda não está instalado".into());
@@ -593,6 +761,37 @@ pub fn retomar() -> Result<(), String> {
     chave
         .set_value("AutoConfigURL", &url_pac())
         .map_err(|e| format!("não consegui retomar a correção: {e}"))
+}
+
+/// No Linux o PAC está na linha de comando do Discord e não sai dela com ele
+/// aberto; quem pausa é o serviço. O núcleo grava o arquivo e avisa o serviço
+/// pelo socket, e a janela só lê o arquivo para saber o estado.
+#[cfg(target_os = "linux")]
+fn comando_de_pausa(acao: &str) -> Result<(), String> {
+    let executavel = executavel_instalado();
+    if !executavel.exists() {
+        return Err("o serviço ainda não está instalado".into());
+    }
+    let saida = Command::new(&executavel)
+        .arg(acao)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("não consegui falar com o serviço: {e}"))?;
+    if saida.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&saida.stderr).trim().to_string())
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn pausar() -> Result<(), String> {
+    comando_de_pausa("pausar")
+}
+
+#[cfg(target_os = "linux")]
+pub fn retomar() -> Result<(), String> {
+    comando_de_pausa("retomar")
 }
 
 pub fn definir_autostart(ligado: bool) -> Result<(), String> {
@@ -749,6 +948,7 @@ conexão encerrada: early eof\n",
     }
 
     #[test]
+    #[cfg(windows)]
     fn mostra_apenas_release_estavel_mais_nova_com_o_setup_correto() {
         let release = r#"{
           "tag_name": "v0.2.5",
@@ -777,6 +977,7 @@ conexão encerrada: early eof\n",
     }
 
     #[test]
+    #[cfg(windows)]
     fn aceita_a_copia_de_nome_estavel_quando_o_setup_com_versao_nao_foi_publicado() {
         // Foi exatamente o caso da v0.2.5: a release saiu só com
         // `FOL-discord-setup.exe`, e quem estava na v0.2.4 nunca viu o aviso.
@@ -803,6 +1004,7 @@ conexão encerrada: early eof\n",
     }
 
     #[test]
+    #[cfg(windows)]
     fn prefere_o_setup_com_versao_e_recusa_asset_fora_da_release() {
         let com_os_dois = r#"{
           "tag_name": "v0.2.6",
@@ -838,6 +1040,7 @@ conexão encerrada: early eof\n",
     }
 
     #[test]
+    #[cfg(windows)]
     fn nao_mostra_release_sem_setup_ou_que_nao_e_mais_nova() {
         let sem_setup = r#"{
           "tag_name": "v0.2.5",
@@ -860,6 +1063,47 @@ conexão encerrada: early eof\n",
 
         assert!(atualizacao_da_release(sem_setup, "0.2.4").is_none());
         assert!(atualizacao_da_release(pre_lancamento, "0.2.4").is_none());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn no_linux_o_aviso_aponta_para_o_appimage_da_propria_release() {
+        let release = r#"{
+          "tag_name": "v0.3.0",
+          "draft": false,
+          "prerelease": false,
+          "assets": [
+            {
+              "name": "FOL-discord_0.3.0_x64-setup.exe",
+              "browser_download_url": "https://github.com/schacal/FOL-discord/releases/download/v0.3.0/FOL-discord_0.3.0_x64-setup.exe"
+            },
+            {
+              "name": "FOL-discord-linux-x86_64.AppImage",
+              "browser_download_url": "https://github.com/schacal/FOL-discord/releases/download/v0.3.0/FOL-discord-linux-x86_64.AppImage"
+            },
+            {
+              "name": "FOL-discord_0.3.0_amd64.AppImage",
+              "browser_download_url": "https://github.com/schacal/FOL-discord/releases/download/v0.3.0/FOL-discord_0.3.0_amd64.AppImage"
+            }
+          ]
+        }"#;
+        let so_o_setup = r#"{
+          "tag_name": "v0.3.0",
+          "draft": false,
+          "prerelease": false,
+          "assets": [{
+            "name": "FOL-discord_0.3.0_x64-setup.exe",
+            "browser_download_url": "https://github.com/schacal/FOL-discord/releases/download/v0.3.0/FOL-discord_0.3.0_x64-setup.exe"
+          }]
+        }"#;
+
+        let atualizacao = atualizacao_da_release(release, "0.2.10").unwrap();
+        assert_eq!(
+            atualizacao.url,
+            "https://github.com/schacal/FOL-discord/releases/download/v0.3.0/FOL-discord_0.3.0_amd64.AppImage"
+        );
+        // Uma release só com o setup do Windows não é aviso para o Linux.
+        assert!(atualizacao_da_release(so_o_setup, "0.2.10").is_none());
     }
 
     #[test]

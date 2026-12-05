@@ -41,6 +41,40 @@ em `%LOCALAPPDATA%\FolDiscord`, a inicia em segundo plano e reinicia o Discord
 uma vez na primeira instalação. Não depende de PowerShell, PATH, uma instalação
 anterior ou de outro `.exe` ao lado.
 
+## Compilar no Linux
+
+Precisa do WebKitGTK 4.1, do AppIndicator e do librsvg, com os cabeçalhos:
+
+```bash
+sudo dnf install webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel   # Fedora
+sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf # Debian/Ubuntu
+```
+
+```bash
+npm run tauri dev                          # janela de verdade
+NO_STRIP=true npm run tauri build          # sai em src-tauri/target/release/bundle/appimage/
+```
+
+O `NO_STRIP` só é preciso em distribuições novas (Fedora 43, por exemplo): o
+`strip` que vem dentro do `linuxdeploy` não entende a seção `.relr.dyn` das
+bibliotecas delas e a montagem do AppImage falha. A release compila no Ubuntu
+22.04, pela glibc mais antiga, e não precisa dele.
+
+O que muda na ponte nativa (`inicializacao_linux.rs` e os `cfg` de
+`servico.rs`):
+
+| Controle | No Linux |
+| --- | --- |
+| **Pausar / Retomar** | chama `fol-discord pausar` / `retomar`; o serviço manda tudo direto e grava `~/.local/share/fol-discord/pausado` |
+| **Verificar agora** | serviço parado ou cópia instalada diferente da que veio no AppImage → `fol-discord instalar` |
+| **Iniciar com o PC** | `~/.config/autostart/fol-discord-janela.desktop`, apontando para o `$APPIMAGE` com `--bandeja` |
+| **Desinstalar** | tira o autostart e chama `fol-discord desinstalar`, que segue o manifesto |
+
+O `linuxdeploy` grava um `RUNPATH` em todo executável de `usr/bin`, inclusive
+no núcleo, então o núcleo do AppImage nunca é byte a byte o de
+`target/release`. Abrir um AppImage em cima de uma instalação feita pelo
+terminal reinstala uma vez; depois as cópias coincidem.
+
 ## Ícones
 
 ```bash
@@ -53,8 +87,8 @@ e instalador — a partir da **mesma logo ilustrada que o cabeçalho da janela
 mostra**, `assets/icons/app.png`. O segundo desenha as quatro cores da bandeja,
 que continuam sendo o "L" por fórmula porque precisam mudar de cor por estado.
 
-O `tauri icon` também escreve pastas de iOS e Android; este projeto é só
-Windows, então elas são descartadas. Só rode se mexer na marca; os arquivos já
+O `tauri icon` também escreve pastas de iOS e Android; este projeto é
+Windows e Linux, então elas são descartadas. Só rode se mexer na marca; os arquivos já
 estão no repositório.
 
 ## Como isto conversa com o serviço

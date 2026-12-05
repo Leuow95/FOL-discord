@@ -61,7 +61,12 @@ async fn atender(mut cliente: TcpStream, pool: Pool, sessao: Arc<Sessao>) -> Res
     // diante, esta conexão recebe o aviso e cai junto. Na ordem inversa ela
     // nasceria no exterior logo depois do aviso e ficaria presa lá.
     let mut aviso = sessao.assinar_cancelamento();
-    let rota = routing::decidir(&host, sessao.fase());
+    // Pausado, nada sai pelo exterior — nem na abertura.
+    let rota = if sessao.pausada() {
+        Rota::Direta
+    } else {
+        routing::decidir(&host, sessao.fase())
+    };
 
     let (servidor, cancelar) = match rota {
         Rota::Exterior => {

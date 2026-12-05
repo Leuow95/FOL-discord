@@ -104,6 +104,8 @@ struct Estado {
     /// primeira soma para o silêncio, senão o proxy derrubando o gateway
     /// repetidas vezes estica a janela até o teto.
     gateway_contado: bool,
+    /// A pessoa pausou a correção: tudo sai direto, em qualquer fase.
+    pausada: bool,
 }
 
 pub struct Sessao {
@@ -152,6 +154,7 @@ impl Sessao {
                 gateways: 0,
                 gateway_caiu_em: None,
                 gateway_contado: false,
+                pausada: false,
             }),
             cancelar,
         }
@@ -166,6 +169,27 @@ impl Sessao {
 
     pub fn fase(&self) -> Fase {
         self.travar().fase
+    }
+
+    pub fn pausada(&self) -> bool {
+        self.travar().pausada
+    }
+
+    /// Liga ou desliga a pausa. Pausar derruba quem estava no exterior, pelo
+    /// mesmo aviso de quando a janela fecha: o Discord reconecta direto, e a
+    /// pausa vale na hora — com o PAC na linha de comando, não há como tirá-lo
+    /// de um Discord aberto. Devolve se o estado mudou.
+    pub fn definir_pausa(&self, pausada: bool) -> bool {
+        let mut estado = self.travar();
+        if estado.pausada == pausada {
+            return false;
+        }
+        estado.pausada = pausada;
+        drop(estado);
+        if pausada {
+            let _ = self.cancelar.send(());
+        }
+        true
     }
 
     /// Há quanto tempo a janela atual está armada — desde que abriu, mesmo
@@ -333,6 +357,20 @@ impl Sessao {
         self.cancelar.subscribe()
     }
 
+    /// Arma a janela agora, sem esperar o vigia ver o Discord nascer. Quem
+    /// chama é o atalho do Linux, um instante antes de abrir o Discord: ele
+    /// fala com o `discord.com` antes de o vigia notar que nasceu (2,4 s
+    /// contra 2,6 s, medido), e quando a sessão anterior acabou de fechar — o
+    /// `reiniciar-discord` — essas primeiras conexões sairiam direto.
+    ///
+    /// Só faz sentido sem Discord no ar. Com ele aberto, re-armar jogaria a
+    /// sessão em curso de volta no exterior e derrubaria o gateway no
+    /// fechamento. Essa checagem é de quem chama, que sabe ler processos.
+    pub fn rearmar(&self, agora: Instant) {
+        let mut estado = self.travar();
+        Self::abrir(&mut estado, agora);
+    }
+
     /// Reabre a janela: a sessão do Discord é outra, e a região dela ainda
     /// vai ser decidida.
     fn abrir(estado: &mut Estado, agora: Instant) {
@@ -351,6 +389,24 @@ impl Sessao {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pausar_derruba_quem_esta_no_exterior_e_so_avisa_na_mudanca() {
+        let s = Sessao::nova(Instant::now());
+        let mut aviso = s.assinar_cancelamento();
+        assert!(!s.pausada());
+
+        assert!(s.definir_pausa(true));
+        assert!(s.pausada());
+        assert!(aviso.try_recv().is_ok(), "pausar derruba o exterior");
+
+        assert!(!s.definir_pausa(true), "pausar de novo não é mudança");
+        assert!(aviso.try_recv().is_err());
+
+        assert!(s.definir_pausa(false));
+        assert!(!s.pausada());
+        assert!(aviso.try_recv().is_err(), "retomar não derruba nada");
+    }
 
     const COM_EXTERIOR: bool = true;
     const SEM_EXTERIOR: bool = false;
@@ -399,6 +455,27 @@ mod tests {
         // subiu.
         assert!(!s.avaliar(t + Duration::from_secs(3600), COM_EXTERIOR));
         assert_eq!(s.fase(), Fase::Abertura);
+    }
+
+    #[test]
+    fn rearmar_reabre_uma_janela_ja_fechada() {
+        let t = t0();
+        let s = com_discord(t);
+        decisao(&s, t);
+        assert!(s.avaliar(t + SILENCIO, COM_EXTERIOR));
+        assert_eq!(s.fase(), Fase::Estabelecida);
+
+        // O Discord acabou de ser fechado e o vigia ainda não viu: o atalho
+        // avisa antes, e a janela já está aberta quando a primeira conexão
+        // do Discord novo chegar.
+        let depois = t + Duration::from_secs(60);
+        s.rearmar(depois);
+        assert_eq!(s.fase(), Fase::Abertura);
+        assert_eq!(s.armada_ha(depois), Duration::ZERO);
+
+        // E a janela re-armada fecha pelo mesmo critério de sempre.
+        assert!(!s.avaliar(depois + SILENCIO - Duration::from_secs(1), COM_EXTERIOR));
+        assert!(s.avaliar(depois + SILENCIO, COM_EXTERIOR));
     }
 
     #[test]

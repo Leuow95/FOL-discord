@@ -12,6 +12,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync", "fs"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks", "json"] }
+
+# Só o Windows tem registro e API Win32. Incondicionais, elas impediam o
+# build no Linux mesmo sem nenhum código delas ser usado lá.
+[target.'cfg(windows)'.dependencies]
 winreg = "0.52"
 windows-sys = { version = "0.59", features = [
     "Win32_System_Console",
@@ -21,6 +25,11 @@ windows-sys = { version = "0.59", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
 ] }
+
+# Sinais de processo (SIGTERM/SIGKILL) para fechar o Discord no Linux. A
+# biblioteca padrão só sabe matar filhos que ela mesma criou.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [build-dependencies]
 tauri-winres = "0.3"

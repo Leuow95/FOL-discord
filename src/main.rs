@@ -19,10 +19,20 @@ mod processos;
 mod routing;
 mod sessao;
 mod socks;
+
+// O que é de um sistema só mora no módulo dele. O núcleo (socks, pac,
+// routing, sessao, pool) não sabe em que sistema está.
+#[cfg(target_os = "linux")]
+mod controle;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
 mod windows;
 
 use anyhow::{Context, Result};
-use std::{ffi::OsStr, path::PathBuf, process::Command, time::Duration};
+#[cfg(windows)]
+use std::ffi::OsStr;
+use std::{path::PathBuf, process::Command, time::Duration};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -35,6 +45,8 @@ const INTERVALO_MANUTENCAO: Duration = Duration::from_secs(300);
 /// depois do silêncio e para o reinício do Discord ser percebido na hora.
 const INTERVALO_VIGIA: Duration = Duration::from_secs(1);
 
+// `criar_run_legado` só existe no Windows; no Linux o autostart é o systemd.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 struct OpcoesInstalar {
     reiniciar_discord: bool,
@@ -56,9 +68,15 @@ fn url_pac() -> String {
     format!("http://127.0.0.1:{PORTA_PAC}/proxy.pac")
 }
 
+#[cfg(windows)]
 pub fn pasta_dados() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
     PathBuf::from(base).join("FolDiscord")
+}
+
+#[cfg(target_os = "linux")]
+pub fn pasta_dados() -> PathBuf {
+    linux::pasta_dados()
 }
 
 pub fn caminho_log() -> PathBuf {
@@ -84,6 +102,13 @@ pub fn caminho_ultima_validacao() -> PathBuf {
     pasta_dados().join("ultima-validacao-ms")
 }
 
+/// Existe enquanto a correção está pausada. É a pausa que sobrevive a um
+/// reinício do serviço; o serviço lê o arquivo ao subir.
+#[cfg(target_os = "linux")]
+pub fn caminho_pausado() -> PathBuf {
+    pasta_dados().join("pausado")
+}
+
 fn piscina_pronta() -> bool {
     caminho_marcador().exists()
 }
@@ -102,6 +127,7 @@ fn registrar_checagem_em(caminho: &std::path::Path, instante: u128) {
     let _ = std::fs::write(caminho, format!("{instante}\n"));
 }
 
+#[cfg(windows)]
 fn caminho_instalado() -> PathBuf {
     pasta_dados().join("fol-discord.exe")
 }
@@ -109,6 +135,7 @@ fn caminho_instalado() -> PathBuf {
 /// Todo processo auxiliar nasce sem console. O núcleo é executado tanto pelo
 /// PowerShell quanto pela janela; neste último caso, ferramentas como
 /// `taskkill` criariam uma caixa preta curta se não receberem esta flag.
+#[cfg(windows)]
 fn comando_oculto(programa: impl AsRef<OsStr>) -> Command {
     let mut comando = Command::new(programa);
     #[cfg(windows)]
@@ -135,6 +162,12 @@ fn main() -> Result<()> {
         "status" => status(),
         "reiniciar-discord" => reiniciar_discord(),
         "rodar" => rodar(),
+        #[cfg(target_os = "linux")]
+        "abrir-discord" => abrir_discord(&args),
+        #[cfg(target_os = "linux")]
+        "pausar" => definir_pausa(true),
+        #[cfg(target_os = "linux")]
+        "retomar" => definir_pausa(false),
         _ => {
             ajuda();
             Ok(())
@@ -142,6 +175,7 @@ fn main() -> Result<()> {
     }
 }
 
+#[cfg(windows)]
 fn ajuda() {
     println!(
         "\nfol-discord {}\n\n\
@@ -160,6 +194,69 @@ fn ajuda() {
     );
 }
 
+/// No Linux o serviço sobe pelo systemd do usuário, e `--sem-autostart` e
+/// `--manter-arquivos` não têm efeito nenhum — listá-las só confundiria.
+#[cfg(target_os = "linux")]
+fn ajuda() {
+    println!(
+        "\nfol-discord {}\n\n\
+         Uso:\n  \
+         fol-discord instalar      liga a correção, reabre o Discord e sobe no login\n  \
+         fol-discord desinstalar   remove tudo, sem deixar rastro\n  \
+         fol-discord status        mostra o estado atual\n  \
+         fol-discord reiniciar-discord fecha e abre só o Discord\n  \
+         fol-discord abrir-discord [-- comando do discord...]\n                            \
+         avisa o serviço e abre o Discord com o PAC (é o que o atalho usa)\n  \
+         fol-discord pausar        tudo do Discord sai direto, até retomar\n  \
+         fol-discord retomar       religa a correção (vale na próxima abertura)\n  \
+         fol-discord rodar         roda em primeiro plano (para depurar)\n\n\
+         Opções:\n  \
+         --sem-reiniciar           não mexe no Discord aberto; a correção vale na\n                            \
+         próxima vez que você abrir pelo menu\n",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn instalar(opcoes: OpcoesInstalar) -> Result<()> {
+    linux::instalar(opcoes.reiniciar_discord)
+}
+
+#[cfg(target_os = "linux")]
+fn desinstalar(_manter_arquivos: bool) -> Result<()> {
+    linux::desinstalar()
+}
+
+#[cfg(target_os = "linux")]
+fn status() -> Result<()> {
+    linux::status()
+}
+
+/// Grava a pausa antes de avisar: com o serviço fora do ar, ela vale quando
+/// ele subir. Com ele no ar, vale na hora.
+#[cfg(target_os = "linux")]
+fn definir_pausa(pausar: bool) -> Result<()> {
+    std::fs::create_dir_all(pasta_dados()).context("criando a pasta de dados")?;
+    if pausar {
+        std::fs::write(caminho_pausado(), b"").context("gravando a pausa")?;
+    } else {
+        match std::fs::remove_file(caminho_pausado()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).context("apagando a pausa");
+            }
+            _ => {}
+        }
+    }
+    let aviso = controle::enviar(if pausar { "pausar" } else { "retomar" });
+    match (pausar, aviso) {
+        (true, Ok(())) => println!("Pausado: o Discord fala direto até você retomar."),
+        (false, Ok(())) => println!("Retomado: vale na próxima vez que o Discord abrir."),
+        (_, Err(e)) => println!("Gravado; o serviço não respondeu ({e:#}) e lê isso quando subir."),
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 fn instalar(opcoes: OpcoesInstalar) -> Result<()> {
     let destino = caminho_instalado();
     std::fs::create_dir_all(pasta_dados()).context("criando a pasta de dados")?;
@@ -244,6 +341,7 @@ fn instalar(opcoes: OpcoesInstalar) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
 fn desinstalar(manter_arquivos: bool) -> Result<()> {
     windows::validar_autostart_do_fol(&caminho_instalado())?;
     windows::desativar_pac().context("devolvendo o proxy automático")?;
@@ -274,6 +372,7 @@ fn desinstalar(manter_arquivos: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
 fn status() -> Result<()> {
     println!("\nfol-discord {}\n", env!("CARGO_PKG_VERSION"));
     println!("  instalado  : {}", sim_nao(caminho_instalado().exists()));
@@ -302,6 +401,8 @@ fn reiniciar_discord() -> Result<()> {
 
 /// Encerra cópias antigas do serviço — e só elas. O filtro por PID existe
 /// porque o instalador tem o mesmo nome de imagem e mataria a si próprio.
+/// No Linux quem cuida do serviço é o systemd, com `restart`.
+#[cfg(windows)]
 fn encerrar_outras_instancias() {
     let eu = std::process::id();
     let antigas: Vec<u32> = processos::pids_por_nome("fol-discord.exe")
@@ -311,6 +412,7 @@ fn encerrar_outras_instancias() {
     processos::encerrar_todos(&antigas);
 }
 
+#[cfg(windows)]
 fn sim_nao(b: bool) -> &'static str {
     if b {
         "sim"
@@ -337,9 +439,18 @@ fn vigiar_sessao(sessao: std::sync::Arc<sessao::Sessao>, piscina: pool::Pool) {
     std::thread::spawn(move || loop {
         let agora = std::time::Instant::now();
 
-        match sessao.observar_discord(discord::principal(), agora) {
+        let principal = discord::principal();
+        match sessao.observar_discord(principal, agora) {
             Some(sessao::Mudanca::DiscordNovo) => {
-                socks::log::linha("Discord novo no ar; a correção vale para esta sessão");
+                socks::log::linha(if sessao.pausada() {
+                    "Discord novo no ar; a correção está pausada e ele fala direto"
+                } else {
+                    "Discord novo no ar; a correção vale para esta sessão"
+                });
+                #[cfg(target_os = "linux")]
+                if let Some(id) = principal {
+                    avisar_se_sem_pac(id.pid);
+                }
             }
             Some(sessao::Mudanca::DiscordFechou) => {
                 socks::log::linha("Discord fechou; a janela reabre para a próxima abertura");
@@ -372,6 +483,11 @@ fn rodar() -> Result<()> {
     rt.block_on(async move {
         let piscina = pool::Pool::nova();
         let sessao = std::sync::Arc::new(sessao::Sessao::nova(std::time::Instant::now()));
+        #[cfg(target_os = "linux")]
+        if caminho_pausado().exists() {
+            sessao.definir_pausa(true);
+            socks::log::linha("a correção está pausada; o Discord fala direto");
+        }
         vigiar_sessao(sessao.clone(), piscina.clone());
 
         tokio::spawn({
@@ -425,6 +541,16 @@ fn rodar() -> Result<()> {
             }
         });
 
+        #[cfg(target_os = "linux")]
+        tokio::spawn({
+            let (s, p) = (sessao.clone(), piscina.clone());
+            async move {
+                if let Err(e) = controle::servir(s, p).await {
+                    socks::log::linha(&format!("socket de controle caiu: {e:#}"));
+                }
+            }
+        });
+
         tokio::spawn(async move {
             if let Err(e) = pac::servir(PORTA_PAC, PORTA_SOCKS).await {
                 socks::log::linha(&format!("servidor PAC caiu: {e}"));
@@ -433,6 +559,72 @@ fn rodar() -> Result<()> {
 
         socks::servir(PORTA_SOCKS, piscina, sessao).await
     })
+}
+
+/// No Linux não há proxy global: o PAC só vale se o Discord foi aberto com
+/// ele na linha de comando. Aberto por outro caminho — outro atalho, o
+/// terminal, um autostart antigo —, a correção não vale nesta sessão. Só
+/// avisa: reiniciar o Discord por conta própria no meio do uso seria pior.
+#[cfg(target_os = "linux")]
+fn avisar_se_sem_pac(pid: u32) {
+    if discord::tem_flag_pac(pid, &url_pac()) == Some(false) {
+        socks::log::linha(&format!(
+            "o Discord (pid {pid}) abriu sem --proxy-pac-url; a correção não vale nesta sessão"
+        ));
+        linux::notificar(
+            "Discord aberto sem o FOL",
+            "A correção não vale nesta sessão. Feche o Discord e reabra pelo atalho.",
+        );
+    }
+}
+
+/// O atalho do Discord no Linux. Avisa o serviço (que arma a janela e espera
+/// a piscina) e então se transforma no Discord, com o PAC na linha de
+/// comando. Com o serviço fora do ar o Discord abre assim mesmo: o Chromium
+/// cai para conexão direta quando o PAC não responde, então o pior caso é
+/// abrir sem correção — nunca não abrir.
+#[cfg(target_os = "linux")]
+fn abrir_discord(args: &[String]) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let depois_do_separador: Vec<String> = args
+        .iter()
+        .skip_while(|a| a.as_str() != "--")
+        .skip(1)
+        .cloned()
+        .collect();
+    let comando = if depois_do_separador.is_empty() {
+        discord::comando().context("Discord não encontrado")?
+    } else {
+        depois_do_separador
+    };
+
+    match controle::anunciar_abertura() {
+        Ok(controle::Resposta::Pronto(0)) => avisar(
+            "nenhum proxy validado ainda",
+            "O Discord vai abrir, mas pode sair pelo IP brasileiro. Se a tela não \
+             funcionar, reabra pelo atalho daqui a pouco.",
+        ),
+        Ok(_) => {}
+        Err(e) => avisar(
+            "serviço do FOL fora do ar",
+            &format!(
+                "O Discord vai abrir sem a correção ({e:#}). \
+                 Ligue com: systemctl --user start fol-discord"
+            ),
+        ),
+    }
+
+    let final_ = discord::com_flag_pac(&comando, &url_pac());
+    let erro = Command::new(&final_[0]).args(&final_[1..]).exec();
+    Err(erro).with_context(|| format!("abrindo {}", final_[0]))
+}
+
+#[cfg(target_os = "linux")]
+fn avisar(titulo: &str, corpo: &str) {
+    eprintln!("fol-discord: {titulo}. {corpo}");
+    socks::log::linha(&format!("atalho: {titulo}"));
+    linux::notificar(titulo, corpo);
 }
 
 /// Compilado como aplicativo de janela para não piscar console no autostart.

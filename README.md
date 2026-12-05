@@ -58,6 +58,28 @@ a janela no fim. Serve para quem prefere o terminal ou instala em vários PCs.
 
 </details>
 
+### Linux
+
+A mesma correção, sem `sudo`. Com janela e ícone na bandeja, baixe o
+`FOL-discord-linux-x86_64.AppImage` e abra:
+
+```bash
+chmod +x FOL-discord-linux-x86_64.AppImage
+./FOL-discord-linux-x86_64.AppImage
+```
+
+Ou só pelo terminal, com o `fol-discord-linux-x86_64`:
+
+```bash
+chmod +x fol-discord-linux-x86_64
+./fol-discord-linux-x86_64 instalar
+```
+
+Os dois estão na [página de releases](https://github.com/schacal/FOL-discord/releases/latest).
+Depois é só abrir o Discord pelo menu, como sempre. Testado no Ubuntu com o
+Discord em Snap e no Fedora com o Discord em Flatpak; o `.deb` é coberto, mas
+ainda sem teste numa máquina de verdade. Os detalhes estão em [Linux](docs/linux.md).
+
 ## O que ele faz
 
 O Discord decide a região da sua sessão pelo IP que enxerga **no momento em que
@@ -222,6 +244,7 @@ de tirar a detecção do banco do fabricante, e ajuda todo mundo que baixa depoi
 | [**Como funciona**](docs/como-funciona.md) | O mecanismo por dentro e os caminhos que não funcionaram |
 | [**Segurança**](docs/seguranca.md) | O que está protegido, o que fica exposto, como verificar |
 | [**Problemas**](docs/problemas.md) | Quando não funciona, e o que olhar |
+| [**Linux**](docs/linux.md) | O porte: como o PAC chega só ao Discord, instalar, desinstalar, problemas |
 | [**Desenvolvimento**](docs/desenvolvimento.md) | Estrutura do repositório, compilar, testar e publicar |
 | [**Novidades**](CHANGELOG.md) | O que mudou em cada versão |
 
